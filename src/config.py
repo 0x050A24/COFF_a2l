@@ -28,7 +28,7 @@ OFD_PATH = Path(
 INPUT_OUT = Path(
     r"D:\Project\CCS_Project\demo"
     r"\Example_2833xAdcToDMA\Debug"
-    r"\Example_2833xAdcToDMA.out"
+    r"\H2MOTOR_CANB.out"
 )
 
-OUTPUT_A2L = OUTPUT_DIR / "Example_2833xAdcToDMA.a2l"
+OUTPUT_A2L = OUTPUT_DIR / "H2MOTOR_CANB.a2l"
