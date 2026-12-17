@@ -1,4 +1,3 @@
-
 from pathlib import Path
 
 
@@ -8,7 +7,9 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
+INPUT_DIR = PROJECT_DIR / "input"
 OUTPUT_DIR = PROJECT_DIR / "output"
+TEST_DIR = PROJECT_DIR / "tests"
 
 
 # ============================================================
@@ -25,10 +26,8 @@ OFD_PATH = Path(
 # Input / output configuration
 # ============================================================
 
-INPUT_OUT = Path(
-    r"D:\Project\CCS_Project\demo"
-    r"\Example_2833xAdcToDMA\Debug"
-    r"\H2MOTOR_CANB.out"
-)
+INPUT_OUT = INPUT_DIR / "H2MOTOR_CANB.out"
+
+REFERENCE_A2L = TEST_DIR / "H2MOTOR_CANB.a2l"
 
 OUTPUT_A2L = OUTPUT_DIR / "H2MOTOR_CANB.a2l"

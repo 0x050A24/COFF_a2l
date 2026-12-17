@@ -1,200 +1,199 @@
 
-import xml.etree.ElementTree as ET
+from collections import Counter
 
-from config import INPUT_OUT
+from config import INPUT_OUT, OUTPUT_A2L
+from measurement import build_measurements
 from ofd import start_ofd
+from dwarf_parser import (
+    build_die_index,
+    parse_variables,
+)
+from a2l_writer import write_a2l
 
 
-def test_ofd_stream():
-    """
-    Test OFD2000 XML output through stdout.
-    No intermediate XML file is generated.
-    """
+# ============================================================
+# Diagnostic configuration
+# ============================================================
+
+WIDTH_CHECK_NAMES = {
+    "MW_adcInitFlag",
+    "OverrunFlag",
+    "rtInfF",
+    "rtMinusInfF",
+    "rtNaNF",
+    "runModel",
+    "stopRequested",
+    "H2MOTOR_CANB_DW",
+    "mySpi",
+}
+
+
+# ============================================================
+# Diagnostic functions
+# ============================================================
+
+def print_width_check(variables):
+    print()
+    print("========== Base Type Width Check ==========")
+
+    for variable in variables:
+        if variable.name not in WIDTH_CHECK_NAMES:
+            continue
+
+        print(
+            f"{variable.name:<28}"
+            f"TYPE={str(variable.type_name):<18}"
+            f"BASE={str(variable.base_type):<16}"
+            f"WIDTH={str(variable.bit_width):<6}"
+            f"ENCODING={variable.encoding}"
+        )
+
+        if variable.array_dimensions:
+            print(
+                f"    DIMENSIONS={variable.array_dimensions}"
+                f"  ARRAY_SIZE={variable.array_size}"
+            )
+
+    print("===========================================")
+
+
+def print_measurement_summary(measurements):
+    supported = [
+        item for item in measurements
+        if item.data_type is not None
+    ]
+
+    unsupported = [
+        item for item in measurements
+        if item.data_type is None
+    ]
+
+    print()
+    print("========== Measurement Summary ==========")
+    print(f"Total candidates     : {len(measurements)}")
+    print(f"Supported data types : {len(supported)}")
+    print(f"Unsupported types    : {len(unsupported)}")
+    print("------------------------------------------")
+
+    type_counter = Counter(
+        (item.type_name, item.data_type)
+        for item in supported
+    )
+
+    print("Supported type mapping:")
+
+    for (type_name, data_type), count in sorted(
+        type_counter.items(),
+        key=lambda item: str(item[0]),
+    ):
+        print(
+            f"{str(type_name):<20}"
+            f"{str(data_type):<18}"
+            f"Count={count}"
+        )
+
+    if unsupported:
+        print()
+        print("Unsupported variables:")
+
+        for item in unsupported:
+            print(
+                f"{item.name:<28}"
+                f"TYPE={item.type_name}"
+            )
+
+    print("==========================================")
+
+
+def print_array_summary(variables):
+    arrays = [
+        variable for variable in variables
+        if variable.array_dimensions
+    ]
+
+    print()
+    print("========== DWARF Array Summary ==========")
+
+    for variable in sorted(
+        arrays,
+        key=lambda item: item.name,
+    ):
+        print(
+            f"{variable.name:<28}"
+            f"DIMENSIONS={str(variable.array_dimensions):<18}"
+            f"SIZE={variable.array_size}"
+        )
+
+    print("-----------------------------------------")
+    print(f"Array variables : {len(arrays)}")
+    print("=========================================")
+
+
+# ============================================================
+# Main
+# ============================================================
+
+def main():
+
+    # --------------------------------------------------------
+    # Parse DWARF
+    # --------------------------------------------------------
 
     process = start_ofd(INPUT_OUT)
 
     if process.stdout is None:
         process.kill()
-        raise RuntimeError("Failed to capture OFD2000 stdout")
-
-    # ========================================================
-    # Statistics
-    # ========================================================
-
-    die_count = 0
-    variable_count = 0
-    root_name = None
-
-    declaration_count = 0
-    external_count = 0
-
-    no_location_count = 0
-    address_count = 0
-    register_count = 0
-    other_location_count = 0
-
-    no_type_count = 0
-    type_count = 0
-    address_type_count = 0
+        raise RuntimeError(
+            "Failed to capture OFD2000 stdout"
+        )
 
     try:
-        for event, elem in ET.iterparse(
-            process.stdout,
-            events=("start", "end"),
-        ):
-            tag_name = elem.tag.split("}")[-1]
-
-            if event == "start" and root_name is None:
-                root_name = tag_name
-
-            if event != "end" or tag_name != "die":
-                continue
-
-            die_count += 1
-
-            die_tag = None
-
-            for child in elem:
-                child_name = child.tag.split("}")[-1]
-
-                if child_name == "tag":
-                    die_tag = child.text
-                    break
-
-            if die_tag == "DW_TAG_variable":
-                variable_count += 1
-
-                # --------------------------------------------
-                # Extract variable attributes
-                # --------------------------------------------
-
-                attributes = {}
-
-                for child in elem:
-                    if child.tag.split("}")[-1] != "attribute":
-                        continue
-
-                    attr_name = None
-                    attr_value = None
-
-                    for item in child:
-                        item_name = item.tag.split("}")[-1]
-
-                        if item_name == "type":
-                            attr_name = item.text
-
-                        elif item_name == "value":
-                            for value_item in item:
-                                value_name = (
-                                    value_item.tag.split("}")[-1]
-                                )
-
-                                if value_name == "ref":
-                                    attr_value = value_item.get("idref")
-                                else:
-                                    attr_value = value_item.text
-
-                    if attr_name is not None:
-                        attributes[attr_name] = attr_value
-
-                # --------------------------------------------
-                # Read important attributes
-                # --------------------------------------------
-
-                location = attributes.get("DW_AT_location")
-                external = attributes.get("DW_AT_external")
-                declaration = attributes.get("DW_AT_declaration")
-                type_ref = attributes.get("DW_AT_type")
-
-                # --------------------------------------------
-                # Count declaration / external
-                # --------------------------------------------
-
-                if declaration == "true":
-                    declaration_count += 1
-
-                if external == "true":
-                    external_count += 1
-
-                # --------------------------------------------
-                # Count location expressions
-                # --------------------------------------------
-
-                if location is None:
-                    no_location_count += 1
-
-                elif location.startswith("DW_OP_addr"):
-                    address_count += 1
-
-                elif location.startswith("DW_OP_reg"):
-                    register_count += 1
-
-                else:
-                    other_location_count += 1
-
-                # --------------------------------------------
-                # Count type references
-                # --------------------------------------------
-
-                if type_ref is None:
-                    no_type_count += 1
-                else:
-                    type_count += 1
-
-                if (
-                    location is not None
-                    and location.startswith("DW_OP_addr")
-                    and type_ref is not None
-                ):
-                    address_type_count += 1
-
-            # Release processed DIE
-            elem.clear()
-
+        die_index = build_die_index(
+            process.stdout
+        )
     finally:
         process.stdout.close()
 
     return_code = process.wait()
-
-    # ========================================================
-    # Print statistics
-    # ========================================================
-
-    print()
-    print("========== OFD Statistics ==========")
-
-    print(f"Root element  : {root_name}")
-    print(f"DWARF DIEs    : {die_count}")
-    print(f"Variables     : {variable_count}")
-
-    print("------------------------------------")
-
-    print(f"Declarations  : {declaration_count}")
-    print(f"External      : {external_count}")
-
-    print("------------------------------------")
-
-    print(f"No location   : {no_location_count}")
-    print(f"DW_OP_addr    : {address_count}")
-    print(f"DW_OP_reg     : {register_count}")
-    print(f"Other location: {other_location_count}")
-
-    print("------------------------------------")
-
-    print(f"No type       : {no_type_count}")
-    print(f"Has type      : {type_count}")
-    print(f"Addr + type   : {address_type_count}")
-
-    print("------------------------------------")
-
-    print(f"Return code   : {return_code}")
-    print("====================================")
 
     if return_code != 0:
         raise RuntimeError(
             f"OFD2000 failed with code {return_code}"
         )
 
+    dwarf_variables = parse_variables(die_index)
+
+    print()
+    print("========== DWARF Summary ==========")
+    print(f"DWARF variables : {len(dwarf_variables)}")
+    print("===================================")
+
+    # --------------------------------------------------------
+    # DWARF diagnostics
+    # --------------------------------------------------------
+
+    print_width_check(dwarf_variables)
+    print_array_summary(dwarf_variables)
+
+    # --------------------------------------------------------
+    # Build measurements
+    # --------------------------------------------------------
+
+    measurements = build_measurements(
+        dwarf_variables
+    )
+
+    print_measurement_summary(measurements)
+
+    # --------------------------------------------------------
+    # Generate A2L
+    # --------------------------------------------------------
+
+    write_a2l(
+        measurements,
+        OUTPUT_A2L,
+    )
+
 
 if __name__ == "__main__":
-    test_ofd_stream()
+    main()
